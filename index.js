@@ -49,7 +49,7 @@ const scp = (source, dest, cb) =>
   exec(`scp -i "${KEY_FILE}" -o StrictHostKeyChecking=no -r "${source}" ${server}:${dest}`, cb);
 
 // =====================================================================
-// 🚀 DEPLOY NEW SITE (SLUG + PASSWORD)
+// 🚀 DEPLOY NEW SITE
 // =====================================================================
 app.post("/deploy", upload.single("file"), async (req, res) => {
   const { password, slug } = req.body;
@@ -154,6 +154,44 @@ app.post("/update/:siteId", upload.single("file"), async (req, res) => {
   });
 });
 
+// =====================================================================
+// 📄 GET ALL SITES
+// =====================================================================
+app.get("/sites", async (req, res) => {
+  try {
+    const sites = await Site.find().sort({ createdAt: -1 });
+    res.json(sites);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// =====================================================================
+// 🗑 DELETE SITE
+// =====================================================================
+app.delete("/site/:siteId", async (req, res) => {
+  const { password } = req.body;
+  const siteId = req.params.siteId;
+
+  if (!password) return res.status(400).send("Password required");
+  if (!isValidSlug(siteId)) return res.status(400).send("Invalid site ID");
+
+  const site = await Site.findOne({ siteId });
+  if (!site) return res.status(404).send("Site not found");
+
+  const ok = await bcrypt.compare(password, site.passwordHash);
+  if (!ok) return res.status(401).send("Invalid password");
+
+  const remotePath = `/home/ubuntu/piyucloud/frontend/${siteId}`;
+
+  ssh(`sudo rm -rf ${remotePath}`, async (err) => {
+    if (err) return res.status(500).send("Delete failed");
+
+    await Site.deleteOne({ siteId });
+    res.json({ success: true, message: "Site deleted" });
+  });
+});
+
 // ===================== TICKET SYSTEM =====================
 const Ticket = require("./models/Ticket");
 const { Resend } = require("resend");
@@ -187,18 +225,13 @@ app.post("/ticket/create", async (req, res) => {
 
     res.json(ticket);
 
-    // Send emails using Resend (non-blocking but properly awaited)
     (async () => {
       try {
         await resend.emails.send({
-          from: "PieCloud <onboarding@resend.dev>",
+          from: "Sitedock Support <onboarding@resend.dev>",
           to: email,
           subject: "SiteDock Support Ticket Created",
-          html: `
-            <p>Dear User,</p>
-            <p>Your issue has been received successfully.</p>
-            <p><b>Ticket ID:</b> ${ticketId}</p>
-          `,
+          html: `<p><b>Ticket ID:</b> ${ticketId}</p>`,
         });
         console.log("✅ User email sent");
       } catch (err) {
@@ -207,13 +240,10 @@ app.post("/ticket/create", async (req, res) => {
 
       try {
         await resend.emails.send({
-          from: "PieCloud <onboarding@resend.dev>",
+          from: "Sitedock Support <onboarding@resend.dev>",
           to: process.env.EMAIL_USER,
           subject: "New Complaint Received",
-          html: `
-            <p><b>${ticketId}</b> - ${category}</p>
-            <p>${message}</p>
-          `,
+          html: `<p><b>${ticketId}</b> - ${category}</p><p>${message}</p>`,
         });
         console.log("✅ Admin email sent");
       } catch (err) {
@@ -259,7 +289,7 @@ app.put("/ticket/feedback/:ticketId", async (req, res) => {
   }
 });
 
-// ===================== ADMIN =====================
+// ===================== ADMIN UPDATE =====================
 app.put("/admin/ticket/:ticketId", async (req, res) => {
   try {
     const { status, remarks } = req.body;
