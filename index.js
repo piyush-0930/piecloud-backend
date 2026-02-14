@@ -277,13 +277,23 @@ app.put("/ticket/feedback/:ticketId", async (req, res) => {
   try {
     const { stars } = req.body;
 
-    const updated = await Ticket.findOneAndUpdate(
-      { ticketId: req.params.ticketId },
-      { feedbackStars: stars },
-      { new: true }
-    );
+    const ticket = await Ticket.findOne({ ticketId: req.params.ticketId });
 
-    res.json(updated);
+    if (!ticket) {
+      return res.status(404).json({ error: "Ticket not found" });
+    }
+
+    // 🚀 Lock feedback if already submitted
+    if (ticket.feedbackStars && ticket.feedbackStars > 0) {
+      return res.status(400).json({
+        error: "Feedback already submitted for this ticket.",
+      });
+    }
+
+    ticket.feedbackStars = stars;
+    await ticket.save();
+
+    res.json(ticket);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
